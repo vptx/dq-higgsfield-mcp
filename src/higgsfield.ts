@@ -88,16 +88,75 @@ export async function cancel(requestId: string): Promise<unknown> {
   return call("POST", `/requests/${encodeURIComponent(requestId)}/cancel`, undefined, 30_000);
 }
 
-/** Returns the estimated cost in USD, or null if the estimate endpoint is not available for this model. */
+/**
+ * Returns the estimated cost in USD, or null if no price can be worked out for this model/input.
+ * Higgsfield answers in one of two shapes:
+ *  - { type: "estimate", usd: "0.004", credits: "0.050" }            (images: an exact price)
+ *  - { type: "description", pricing_description: "480p: $0.0804; 720p: $0.1735 ... per video second" }
+ *    (video: a per-second rate list — we pick the rate for the input's resolution and multiply by duration)
+ */
 export async function estimate(modelPath: string, input: Record<string, unknown>): Promise<number | null> {
   try {
-    const data = (await call("POST", "/estimate/" + enc(modelPath), input, 20_000)) as { usd?: string | number };
-    const usd = Number(data?.usd);
-    return Number.isFinite(usd) && usd >= 0 ? usd : null;
+    const data = (await call("POST", "/estimate/" + enc(modelPath), input, 20_000)) as {
+      usd?: string | number;
+      type?: string;
+      pricing_description?: string;
+    };
+    if (data?.usd !== undefined && data.usd !== null && data.usd !== "") {
+      const usd = Number(data.usd);
+      if (Number.isFinite(usd) && usd >= 0) return usd;
+    }
+    if (typeof data?.pricing_description === "string") return priceFromDescription(data.pricing_description, input);
+    return null;
   } catch (e) {
     if (e instanceof HiggsfieldError && (e.httpStatus === 404 || e.httpStatus === 405 || e.httpStatus >= 500)) return null;
     throw e;
   }
+}
+
+const RATE_RE = /\b(\d{3,4}p|[248]k)\s*:\s*\$\s*(\d+(?:\.\d+)?)/gi;
+
+function normRes(v: unknown): string | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
+  const s = String(v).trim().toLowerCase();
+  if (/^\d{3,4}$/.test(s)) return s + "p";
+  return s;
+}
+
+function hasVideoInput(input: Record<string, unknown>): boolean {
+  return Object.entries(input).some(([k, v]) => {
+    if (!/video/i.test(k)) return false;
+    if (Array.isArray(v)) return v.length > 0;
+    return typeof v === "string" ? v.trim() !== "" : v !== null && v !== undefined && typeof v !== "boolean";
+  });
+}
+
+/**
+ * Turns a Higgsfield per-second price list into a USD figure for this input.
+ * Unknown resolution → the most expensive listed rate (never under-reserve). Missing duration → null.
+ */
+export function priceFromDescription(desc: string, input: Record<string, unknown>): number | null {
+  if (!/second/i.test(desc)) return null;
+  const duration = Number(input.duration ?? input.duration_seconds ?? input.seconds);
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+
+  // Split into rate sections (e.g. "Without video input: ..." / "With video input: ...").
+  const sections = desc
+    .split(/\n+/)
+    .map((line) => ({ line, rates: [...line.matchAll(RATE_RE)].map((m) => [m[1].toLowerCase(), Number(m[2])] as const) }))
+    .filter((s) => s.rates.length);
+  if (!sections.length) return null;
+  let section = sections[0];
+  if (sections.length > 1) {
+    const wantVideo = hasVideoInput(input);
+    section =
+      sections.find((s) => (wantVideo ? /\bwith(?!out)\b[^:]*video/i : /\bwithout\b[^:]*video/i).test(s.line)) ??
+      sections.reduce((a, b) => (Math.max(...b.rates.map((r) => r[1])) > Math.max(...a.rates.map((r) => r[1])) ? b : a));
+  }
+  const rates = new Map(section.rates);
+  const res = normRes(input.resolution ?? input.quality);
+  const rate = (res ? rates.get(res) : undefined) ?? Math.max(...rates.values());
+  return Number((rate * duration).toFixed(4));
 }
 
 /** Collects every output media URL from a status payload (images[], video, audio, outputs...). */

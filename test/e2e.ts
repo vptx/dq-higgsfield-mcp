@@ -126,6 +126,12 @@ try {
 
   const est = await call(sara, "hf_estimate_cost", { model: "seedance-2-t2v", input: { prompt: "coast" } });
   check("estimate = $0.40 from Higgsfield", est.structuredContent?.estimated_usd === 0.4, est);
+  const perSec = await call(sara, "hf_estimate_cost", { model: "seedance-2-t2v", input: { prompt: "persec", resolution: "720p", duration: 4 } });
+  check("per-second price list → 720p × 4s = $0.42", perSec.structuredContent?.estimated_usd === 0.42 && perSec.structuredContent?.source === "Higgsfield estimate", perSec);
+  const perSecVid = await call(sara, "hf_estimate_cost", { model: "seedance-2-t2v", input: { prompt: "persec", resolution: "480p", duration: 5, video_url: "https://x/y.mp4" } });
+  check("per-second price list with video input → 480p × 5s = $0.5065", perSecVid.structuredContent?.estimated_usd === 0.5065, perSecVid);
+  const perSecNoDur = await call(sara, "hf_estimate_cost", { model: "seedance-2-t2v", input: { prompt: "persec" } });
+  check("per-second price list without duration → model ceiling", perSecNoDur.structuredContent?.source?.includes("ceiling"), perSecNoDur);
 
   console.log("\nGenerate + archive");
   const g1 = await call(sara, "hf_generate", { model: "seedance-2-t2v", input: { prompt: "coast road", duration: 5 }, project: "test" });

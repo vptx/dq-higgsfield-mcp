@@ -37,6 +37,14 @@ export function startMock(port: number) {
       return;
     }
     const prompt = String(req.body?.prompt ?? "");
+    if (prompt.includes("persec")) {
+      res.json({
+        type: "description",
+        pricing_description:
+          "Standard self-serve rates in USD per second of generated video.\n\n- Without video input: 480p: $0.0510; 720p: $0.1050; 1080p: $0.2100.\n- With video input: 480p: $0.1013; 720p: $0.2084; 1080p: $0.4341.\n\nTotal price = selected rate × output duration in seconds.",
+      });
+      return;
+    }
     res.json({ usd: prompt.includes("expensive") ? "5.0" : "0.40" });
   });
 

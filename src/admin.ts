@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { config } from "./config.js";
-import { createUser, listUsers, rotateToken, updateUser, usageReport, userByName, userMonthSpend } from "./db.js";
+import { audit, db, createUser, listUsers, rotateToken, updateUser, usageReport, userByName, userMonthSpend } from "./db.js";
 import { loadModels, saveModels, ModelSchema } from "./models.js";
+import { estimate } from "./higgsfield.js";
 import { isServiceId, parseServices, SERVICE_IDS, type ServiceId } from "./services.js";
 
 const [, , cmd, ...rest] = process.argv;
@@ -142,6 +143,49 @@ switch (cmd) {
     console.log(`Team total: ${money(rows.reduce((s, r) => s + r.committed + r.reserved, 0))}\n`);
     break;
   }
+  case "requests:reprice": {
+    // Re-estimates this month's Higgsfield jobs. Fixes jobs that were charged the model ceiling because
+    // Higgsfield answered with a per-second price list instead of a single USD figure.
+    const month = typeof f.month === "string" ? f.month : new Date().toISOString().slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(month)) die("--month must be YYYY-MM");
+    const [y, m] = month.split("-").map(Number);
+    const start = new Date(Date.UTC(y, m - 1, 1)).toISOString();
+    const end = new Date(Date.UTC(y, m, 1)).toISOString();
+    const rows = db
+      .prepare(
+        `SELECT id, user_id, model_id, model_path, input_json, estimated_usd, status FROM requests
+         WHERE service='higgsfield' AND status IN ('completed','stale','queued','in_progress') AND created_at >= ? AND created_at < ?`,
+      )
+      .all(start, end) as { id: string; user_id: string; model_id: string; model_path: string; input_json: string; estimated_usd: number; status: string }[];
+    const dry = Boolean(f["dry-run"]);
+    let before = 0;
+    let after = 0;
+    const changes: Record<string, unknown>[] = [];
+    for (const r of rows) {
+      before += r.estimated_usd;
+      let usd: number | null = null;
+      try {
+        usd = await estimate(r.model_path, JSON.parse(r.input_json));
+      } catch (e) {
+        console.warn(`  ! ${r.id} (${r.model_id}): ${(e as Error).message}`);
+      }
+      if (usd === null || Math.abs(usd - r.estimated_usd) < 0.00005) {
+        after += r.estimated_usd;
+        continue;
+      }
+      after += usd;
+      changes.push({ id: r.id.slice(0, 8), model: r.model_id, status: r.status, old: money(r.estimated_usd), new: "$" + usd.toFixed(4) });
+      if (!dry) {
+        db.prepare("UPDATE requests SET estimated_usd = ?, updated_at = ? WHERE id = ?").run(usd, new Date().toISOString(), r.id);
+        audit(r.user_id, "request.repriced", { id: r.id, old: r.estimated_usd, new: usd });
+      }
+    }
+    if (changes.length) console.table(changes);
+    console.log(`
+${dry ? "[dry run] " : ""}${month}: ${rows.length} Higgsfield jobs checked, ${changes.length} repriced. Total ${money(before)} → ${money(after)}
+`);
+    break;
+  }
   case "models:list": {
     console.table(loadModels().map((m) => ({ id: m.id, kind: m.kind, path: m.path, max_usd: m.max_usd, disabled: Boolean(m.disabled) })));
     break;
@@ -185,6 +229,7 @@ switch (cmd) {
   user:disable <name> | user:enable <name>
   user:rotate <name>                                          new token, old URL stops working
   usage [--month YYYY-MM]                                     spend report
+  requests:reprice [--month YYYY-MM] [--dry-run]              re-estimate Higgsfield jobs (fixes ceiling-priced videos)
   models:list
   models:add --id <id> --path <api path> --kind image|video|audio --label <text> --max-usd <n> [--example '<json>']
   models:disable <id> | models:enable <id>
