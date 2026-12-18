@@ -3,8 +3,8 @@ import { z } from "zod";
 import { config } from "../config.js";
 import type { UserRow } from "../db.js";
 import { activeModels } from "../models.js";
-import { budgetView, cancelJob, estimateCost, generate, refresh, resolveModel, toView, UserFacingError } from "../jobs.js";
-import { ok, ownRequest, wrap } from "../tool-kit.js";
+import { cancelJob, estimateCost, generate, refresh, resolveModel, toView, UserFacingError } from "../jobs.js";
+import { budgetFor, ok, ownRequest, wrap } from "../tool-kit.js";
 
 export const higgsfieldInstructions =
   "Higgsfield (images/video): pick a model from hf_list_models, start from its example_input, and keep video duration/resolution modest unless asked. " +
@@ -47,7 +47,7 @@ export function registerHiggsfield(server: McpServer, user: UserRow): void {
         model: m.id,
         estimated_usd: est.usd,
         source: est.source === "higgsfield" ? "Higgsfield estimate" : "No estimate available — this is the model's ceiling (worst case)",
-        budget: budgetView(user),
+        ...budgetFor(user),
       });
     }),
   );
@@ -57,7 +57,7 @@ export function registerHiggsfield(server: McpServer, user: UserRow): void {
     {
       title: "Generate image / video with Higgsfield",
       description:
-        "Starts a paid Higgsfield generation charged to your monthly budget. Waits up to wait_seconds for the result, then returns either the output URLs or an id to check with hf_get_status.",
+        "Starts a paid Higgsfield generation. Waits up to wait_seconds for the result, then returns either the output URLs or an id to check with hf_get_status.",
       inputSchema: {
         model: z.string().describe("Model id from hf_list_models"),
         input: inputSchema,
@@ -73,7 +73,7 @@ export function registerHiggsfield(server: McpServer, user: UserRow): void {
       async (a: { model: string; input: Record<string, unknown>; project?: string; wait_seconds?: number; custom_model_path?: string }) => {
         const m = resolveModel(user, a.model, a.custom_model_path);
         const { job, cost_source } = await generate(user, { model: m, input: a.input, project: a.project, waitSeconds: a.wait_seconds ?? config.maxWaitSeconds });
-        return ok({ job, cost_basis: cost_source === "higgsfield" ? "Higgsfield estimate" : "model ceiling (no estimate available)", budget: budgetView(user) });
+        return ok({ job, cost_basis: cost_source === "higgsfield" ? "Higgsfield estimate" : "model ceiling (no estimate available)", ...budgetFor(user) });
       },
     ),
   );
@@ -104,7 +104,7 @@ export function registerHiggsfield(server: McpServer, user: UserRow): void {
     wrap(user, "hf_cancel", async ({ id }: { id: string }) => {
       const row = ownRequest(user, id);
       if (row.service !== "higgsfield") throw new UserFacingError("Only Higgsfield generations can be canceled.");
-      return ok({ job: await cancelJob(user, await refresh(row)), budget: budgetView(user) });
+      return ok({ job: await cancelJob(user, await refresh(row)), ...budgetFor(user) });
     }),
   );
 }

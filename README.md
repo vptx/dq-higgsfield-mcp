@@ -38,7 +38,7 @@ Claude (عضو 3) ─┘   • رابط واحد لكل شخص               └
 | تقارير | `usage` بعطيك صرف كل شخص بالشهر، وفي أداة `admin_team_usage` جوا كلود. |
 
 ### الأدوات اللي بتظهر بكلود
-- **للكل:** `my_budget` · `my_history`، وللأدمن كمان `admin_team_usage`.
+- **للكل:** `my_history`. الأعضاء العاديين عندهم `my_status` (بيقول بس إذا الحساب شغال، أو "حسابك ما بقدر يولد هلا، حاول مرة ثانية بعدين. API ERROR"، بدون ميزانية ولا خدمات)، والأدمن عنده `my_budget` و `admin_team_usage`.
 - **Higgsfield:** `hf_list_models` · `hf_estimate_cost` · `hf_generate` · `hf_get_status` · `hf_cancel`.
 - **ElevenLabs:** `el_list_voices` · `el_text_to_speech` · `el_sound_effect`. الصوت بيرجع كرابط تحميل موقّع، فلازم يكون `ARCHIVE_DIR` و`FILES_SECRET` مضبوطين.
 

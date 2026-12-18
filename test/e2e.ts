@@ -111,6 +111,10 @@ try {
   check("invalid token → 401", bad.status === 401);
 
   const admin_ = await connect(tAdmin);
+  const spend = async (name: string) => {
+    const r = (await call(admin_, "admin_team_usage")).structuredContent.members.find((m: any) => m.name === name);
+    return { committed: Number(r.committed.toFixed(4)), reserved: Number(r.reserved.toFixed(4)) };
+  };
   const sara = await connect(tSara);
   const omar = await connect(tOmar, true);
   check("Bearer header auth works", true);
@@ -119,6 +123,10 @@ try {
   const saraTools = (await sara.listTools()).tools.map((t) => t.name);
   const adminTools = (await admin_.listTools()).tools.map((t) => t.name);
   check("Higgsfield-only member sees 7 tools, no admin or ElevenLabs tool", saraTools.length === 7 && !saraTools.includes("admin_team_usage") && !saraTools.some((t) => t.startsWith("el_")), saraTools);
+  check("member gets my_status, not my_budget", saraTools.includes("my_status") && !saraTools.includes("my_budget"), saraTools);
+  const st = await call(sara, "my_status");
+  check("my_status says working, with no budget details", st.structuredContent?.status === "working" && !JSON.stringify(st).match(/budget|usd|services/i), st);
+  check("member instructions hide services and budget", !/Services enabled|monthly budget/.test(sara.getInstructions() ?? ""), sara.getInstructions());
   check("admin (all services) also sees admin_team_usage + ElevenLabs tools", adminTools.includes("admin_team_usage") && adminTools.includes("el_text_to_speech"), adminTools);
 
   const models = await call(sara, "hf_list_models");
@@ -144,14 +152,15 @@ try {
   check("archived file downloads (4096 bytes, video/mp4)", fileRes.status === 200 && bytes === 4096 && fileRes.headers.get("content-type")?.includes("video/mp4"), { status: fileRes.status, bytes });
   const tampered = await fetch(job1.archived_links[0].replace(/sig=./, "sig=A"));
   check("tampered link → 403", tampered.status === 403);
-  check("budget used = 0.40", g1.structuredContent?.budget?.used_usd === 0.4, g1.structuredContent?.budget);
+  check("member result carries no budget", g1.structuredContent?.budget === undefined, g1.structuredContent);
+  check("budget used = 0.40", (await spend("sara")).committed === 0.4);
 
   console.log("\nBudget");
   const g2 = await call(sara, "hf_generate", { model: "seedance-2-t2v", input: { prompt: "second" } });
   check("second generation ok (0.80 of 1.00)", g2.structuredContent?.job?.status === "completed", g2);
   const submitsBefore = mock.stats.submits;
   const g3 = await call(sara, "hf_generate", { model: "seedance-2-t2v", input: { prompt: "third" } });
-  check("third generation refused: over budget", g3.isError && g3.content[0].text.includes("Monthly budget exceeded"), g3);
+  check("third generation refused: over budget", g3.isError && g3.content[0].text.includes("API ERROR") && !g3.content[0].text.includes("$"), g3);
   check("refused generation never reached Higgsfield", mock.stats.submits === submitsBefore);
 
   const exp = await call(omar, "hf_generate", { model: "seedance-2-t2v", input: { prompt: "expensive epic" } });
@@ -161,16 +170,16 @@ try {
   check("no estimate → reserved at model ceiling ($0.25)", soul.structuredContent?.job?.estimated_usd === 0.25 && soul.structuredContent?.cost_basis?.includes("ceiling"), soul);
 
   console.log("\nModeration / failures are free");
-  const before = (await call(omar, "my_budget")).structuredContent.budget.used_usd;
+  const before = (await spend("omar")).committed;
   const ns = await call(omar, "hf_generate", { model: "flux-kontext-max-t2i", input: { prompt: "nsfw thing" } });
   check("nsfw status surfaced", ns.structuredContent?.job?.status === "nsfw", ns);
-  const after = (await call(omar, "my_budget")).structuredContent.budget.used_usd;
+  const after = (await spend("omar")).committed;
   check("nsfw not charged to budget", before === after, { before, after });
 
   const badInput = await call(omar, "hf_generate", { model: "flux-kontext-max-t2i", input: { aspect_ratio: "1:1" } });
   check("422 from Higgsfield surfaced as readable error", badInput.isError && badInput.content[0].text.includes("rejected the input"), badInput);
-  const afterBad = (await call(omar, "my_budget")).structuredContent.budget;
-  check("rejected submission releases reservation", afterBad.reserved_usd === 0 && afterBad.used_usd === after, afterBad);
+  const afterBad = await spend("omar");
+  check("rejected submission releases reservation", afterBad.reserved === 0 && afterBad.committed === after, afterBad);
 
   console.log("\nIsolation");
   const peek = await call(omar, "hf_get_status", { id: job1.id });
@@ -189,7 +198,7 @@ try {
   check("per-user concurrency limit enforced", blocked.isError && blocked.content[0].text.includes("already have 1"), blocked);
   const cancelled = await call(sara, "hf_cancel", { id: slow.structuredContent.job.id });
   check("cancel queued generation", cancelled.structuredContent?.job?.status === "canceled", cancelled);
-  check("canceled generation refunded", cancelled.structuredContent?.budget?.reserved_usd === 0, cancelled.structuredContent?.budget);
+  check("canceled generation refunded", (await spend("sara")).reserved === 0);
 
   console.log("\nAdmin");
   const custom = await call(sara, "hf_generate", { model: "x", custom_model_path: "kling/v3/text-to-video", input: { prompt: "a" } });

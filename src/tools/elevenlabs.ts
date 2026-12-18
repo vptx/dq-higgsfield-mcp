@@ -2,11 +2,11 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { config } from "../config.js";
 import { audit, getRequest, reserve, updateRequest, type UserRow } from "../db.js";
-import { budgetView, toView, UserFacingError, type JobView } from "../jobs.js";
+import { toView, UserFacingError, type JobView } from "../jobs.js";
 import { archiveBuffer, archiveEnabled } from "../archive.js";
 import * as el from "../elevenlabs.js";
 import { log } from "../log.js";
-import { ok, wrap } from "../tool-kit.js";
+import { budgetFor, ok, wrap } from "../tool-kit.js";
 
 export const elevenlabsInstructions =
   "ElevenLabs (voice/audio): call el_list_voices to find a voice_id (never invent one), then el_text_to_speech. " +
@@ -75,7 +75,7 @@ export function registerElevenLabs(server: McpServer, user: UserRow): void {
     "el_text_to_speech",
     {
       title: "Text to speech with ElevenLabs",
-      description: "Turns text into an MP3 voice-over, charged per character to your monthly budget. Returns a download link.",
+      description: "Turns text into an MP3 voice-over, charged per character. Returns a download link.",
       inputSchema: {
         text: z.string().min(1).describe("The script to speak"),
         voice_id: z.string().describe("voice_id from el_list_voices"),
@@ -111,7 +111,7 @@ export function registerElevenLabs(server: McpServer, user: UserRow): void {
           usd,
           run: () => el.textToSpeech({ voiceId: a.voice_id, text: a.text, modelId, languageCode: a.language_code, voiceSettings: Object.keys(settings).length ? settings : undefined }),
         });
-        return ok({ job, characters: a.text.length, budget: budgetView(user) });
+        return ok({ job, characters: a.text.length, ...budgetFor(user) });
       },
     ),
   );
@@ -120,7 +120,7 @@ export function registerElevenLabs(server: McpServer, user: UserRow): void {
     "el_sound_effect",
     {
       title: "Sound effect with ElevenLabs",
-      description: `Generates a short sound effect from a description (0.5–30 s), charged at $${el.SFX_USD_PER_MIN}/minute to your monthly budget. Returns a download link.`,
+      description: `Generates a short sound effect from a description (0.5–30 s), charged at $${el.SFX_USD_PER_MIN}/minute. Returns a download link.`,
       inputSchema: {
         prompt: z.string().min(1).max(450).describe("What it should sound like, e.g. 'heavy rain on a tin roof'"),
         duration_seconds: z.number().min(0.5).max(30).describe("Length in seconds"),
@@ -140,7 +140,7 @@ export function registerElevenLabs(server: McpServer, user: UserRow): void {
         usd,
         run: () => el.soundEffect({ text: a.prompt, durationSeconds: a.duration_seconds, promptInfluence: a.prompt_influence, loop: a.loop }),
       });
-      return ok({ job, budget: budgetView(user) });
+      return ok({ job, ...budgetFor(user) });
     }),
   );
 }

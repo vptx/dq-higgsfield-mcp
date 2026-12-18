@@ -203,6 +203,9 @@ export function openCount(userId?: string): number {
   return row.c;
 }
 
+/** What a non-admin member sees when they can't generate. No budget or admin details on purpose. */
+export const MEMBER_UNAVAILABLE = "حسابك ما بقدر يولد هلا، حاول مرة ثانية بعدين. API ERROR";
+
 export type ReserveResult =
   | { ok: true; request: RequestRow }
   | { ok: false; reason: "budget" | "org_budget" | "user_concurrency" | "global_concurrency"; detail: string };
@@ -233,7 +236,9 @@ export function reserve(
       return {
         ok: false,
         reason: "budget",
-        detail: `Monthly budget exceeded: used $${used.toFixed(3)} of $${user.monthly_budget_usd.toFixed(2)}, this generation needs ~$${args.estimatedUsd.toFixed(3)}. Ask an admin to raise your budget.`,
+        detail: user.role !== "admin"
+          ? MEMBER_UNAVAILABLE
+          : `Monthly budget exceeded: used $${used.toFixed(3)} of $${user.monthly_budget_usd.toFixed(2)}, this generation needs ~$${args.estimatedUsd.toFixed(3)}. Ask an admin to raise your budget.`,
       };
     }
     if (config.orgMonthlyBudgetUsd > 0 && orgMonthSpend() + args.estimatedUsd > config.orgMonthlyBudgetUsd + 1e-9) {

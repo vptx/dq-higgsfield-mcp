@@ -1,5 +1,5 @@
 import { getRequest, type UserRow } from "./db.js";
-import { UserFacingError } from "./jobs.js";
+import { budgetView, UserFacingError } from "./jobs.js";
 import { log } from "./log.js";
 
 export type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean; structuredContent?: Record<string, unknown> };
@@ -9,6 +9,9 @@ export const ok = (data: Record<string, unknown>): ToolResult => ({
   structuredContent: data,
 });
 export const fail = (message: string): ToolResult => ({ content: [{ type: "text", text: message }], isError: true });
+
+/** Budget details go to admins only; members are never shown quotas or spend. */
+export const budgetFor = (user: UserRow): { budget?: ReturnType<typeof budgetView> } => (user.role === "admin" ? { budget: budgetView(user) } : {});
 
 export function wrap<A>(user: UserRow, tool: string, fn: (args: A) => Promise<ToolResult>) {
   return async (args: A): Promise<ToolResult> => {
